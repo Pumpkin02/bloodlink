@@ -1,6 +1,6 @@
 # BloodLink - Data Model
 
-Version 0.1 (draft), 2026-12-11
+Version 0.2 (draft), 2026-12-13
 
 Logical data model for BloodLink, based on [requirements.md](requirements.md).
 Data types are generic here; Oracle-specific types follow in the SQL scripts.
@@ -35,6 +35,7 @@ erDiagram
         string phone
         string email
         string blood_group "empty until first lab test"
+        timestamp created_at "set automatially"
     }
     DONATION_SITE {
         int site_id PK
@@ -62,6 +63,7 @@ erDiagram
         char questionnaire_ok "Y/N"
         char is_eligible "Y/N"
         string deferral_reason "only if not eligible"
+        string deferral_type "TEMPORARY, PERMANENT; only if not eligible"
         date deferral_until "only if not eligible"
     }
     DONATION {
@@ -154,3 +156,4 @@ erDiagram
 - Audit log table: will be added together with the triggers in the SQL step.
 - Redundancy check: `eligibility_check.site_id` can differ from `appointment.site_id`
   only by mistake. To be enforced by a trigger later.
+- Cross-table rules (e.g. donation only after an eligible check) cannot be CHECK constraints, because CHECK only sees one row. They will be implemented with PL/SQL triggers.
