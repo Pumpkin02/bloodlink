@@ -110,3 +110,114 @@ CREATE TABLE eligibility_check (
         OR (deferral_type = 'PERMANENT' AND deferral_until IS NULL)
     )
 );
+
+-- Hospitals: places that order blood
+CREATE TABLE hospital (
+    hospital_id NUMBER GENERATED ALWAYS AS IDENTITY,
+    name VARCHAR2(100 CHAR) NOT NULL,
+    address VARCHAR2(200 CHAR) NOT NULL,
+    api_key_hash VARCHAR2(64 CHAR) NOT NULL,
+    CONSTRAINT pk_hospital PRIMARY KEY (hospital_id),
+    CONSTRAINT uq_hospital_name UNIQUE (name)
+);
+
+-- Blood orders: requests for blood from hospitals
+CREATE TABLE blood_order (
+    order_id NUMBER GENERATED ALWAYS AS IDENTITY,
+    hospital_id NUMBER NOT NULL,
+    blood_group VARCHAR2(3) NOT NULL,
+    quantity NUMBER(3) NOT NULL,
+    urgency VARCHAR2(20) NOT NULL,
+    status VARCHAR2(20) DEFAULT 'RECEIVED' NOT NULL,
+    ordered_at TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
+
+    CONSTRAINT pk_blood_order PRIMARY KEY (order_id),
+    CONSTRAINT fk_blood_order_hospital FOREIGN KEY (hospital_id) REFERENCES hospital (hospital_id),
+    CONSTRAINT ck_blood_order_blood_group CHECK (blood_group IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')),
+    CONSTRAINT ck_blood_order_quantity CHECK (quantity > 0),
+    CONSTRAINT ck_blood_order_urgency CHECK (urgency IN ('ROUTINE', 'EMERGENCY')),
+    CONSTRAINT ck_blood_order_status CHECK (status IN ('RECEIVED', 'IN_PROGRESS', 'DELIVERED', 'CANCELLED'))
+);
+
+
+-- Donations: blood donations made by donors
+CREATE TABLE donation (
+    donation_id NUMBER GENERATED ALWAYS AS IDENTITY,
+    check_id NUMBER NOT NULL,
+    nurse_id NUMBER NOT NULL,
+    donated_at TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
+    volume_ml NUMBER NOT NULL,
+
+    CONSTRAINT pk_donation PRIMARY KEY (donation_id),
+    CONSTRAINT uq_donation_check UNIQUE (check_id),
+    CONSTRAINT fk_donation_check FOREIGN KEY (check_id) REFERENCES eligibility_check (check_id),
+    CONSTRAINT fk_donation_nurse FOREIGN KEY (nurse_id) REFERENCES app_user (user_id),
+    CONSTRAINT ck_donation_volume CHECK (volume_ml BETWEEN 200 AND 600)
+);
+
+-- Blood bags: units of blood collected from donations
+CREATE TABLE blood_bag (
+    bag_id VARCHAR2(20 CHAR),
+    donation_id NUMBER NOT NULL,
+    expiry_date DATE NOT NULL,
+    status VARCHAR2(20) DEFAULT 'IN_TESTING' NOT NULL,
+    storage_location VARCHAR2(50 CHAR),
+    order_id NUMBER,
+
+    CONSTRAINT pk_blood_bag PRIMARY KEY (bag_id),
+    CONSTRAINT fk_blood_bag_donation FOREIGN KEY (donation_id) REFERENCES donation (donation_id),
+    CONSTRAINT fk_blood_bag_order FOREIGN KEY (order_id) REFERENCES blood_order (order_id),
+    CONSTRAINT ck_blood_bag_status CHECK (status IN ('IN_TESTING', 'RELEASED', 'BLOCKED', 'IN_STOCK', 'ALLOCATED', 'DELIVERED', 'EXPIRED', 'DISCARDED')),
+    CONSTRAINT ck_blood_bag_status_order CHECK (
+        status NOT IN ('ALLOCATED', 'DELIVERED') OR order_id IS NOT NULL
+    ),
+    CONSTRAINT ck_blood_bag_status_storage CHECK (
+        status  <> 'IN_STOCK' OR storage_location IS NOT NULL
+    )
+);
+
+-- Test types: types of tests performed on blood donations
+CREATE TABLE test_type (
+    test_type_id VARCHAR2(20 CHAR),
+    name VARCHAR2(100 CHAR) NOT NULL,
+    required_for_release CHAR(1) DEFAULT 'Y' NOT NULL,
+
+    CONSTRAINT pk_test_type PRIMARY KEY (test_type_id),
+    CONSTRAINT ck_test_type_required_for_release CHECK (required_for_release IN ('Y', 'N'))
+);
+
+-- Test results: results of tests performed on blood donations
+CREATE TABLE test_result (
+    bag_id VARCHAR2(20 CHAR),
+    test_type_id VARCHAR2(20 CHAR),
+    result VARCHAR2(12) NOT NULL,
+    tested_at TIMESTAMP NOT NULL,
+    entered_by NUMBER NOT NULL,
+
+    CONSTRAINT pk_test_result PRIMARY KEY (bag_id, test_type_id),
+    CONSTRAINT fk_test_result_bag FOREIGN KEY (bag_id) REFERENCES blood_bag (bag_id),
+    CONSTRAINT fk_test_result_test_type FOREIGN KEY (test_type_id) REFERENCES test_type (test_type_id),
+    CONSTRAINT fk_test_result_entered_by FOREIGN KEY (entered_by) REFERENCES app_user (user_id),
+    CONSTRAINT ck_test_result_result CHECK (
+        (test_type_id = 'ABO_RH'
+            AND result IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'INCONCLUSIVE'))
+        OR (test_type_id <> 'ABO_RH'
+            AND result IN ('NEGATIVE', 'POSITIVE', 'INCONCLUSIVE'))
+    )
+);
+
+-- QA release: records the release of blood bags after testing
+CREATE TABLE qa_release (
+    bag_id VARCHAR2(20 CHAR),
+    released_by NUMBER NOT NULL,
+    released_at TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
+    confirmed_by NUMBER NOT NULL,
+    confirmed_at TIMESTAMP NOT NULL,
+
+    CONSTRAINT pk_qa_release PRIMARY KEY (bag_id),
+    CONSTRAINT fk_qa_release_bag FOREIGN KEY (bag_id) REFERENCES blood_bag (bag_id),
+    CONSTRAINT fk_qa_release_released_by FOREIGN KEY (released_by) REFERENCES app_user (user_id),
+    CONSTRAINT fk_qa_release_confirmed_by FOREIGN KEY (confirmed_by) REFERENCES app_user (user_id),
+    CONSTRAINT ck_qa_release_release_confirm CHECK (released_by <> confirmed_by),
+    CONSTRAINT ck_qa_release_confirm_after_release CHECK (confirmed_at >= released_at)
+);
